@@ -742,6 +742,20 @@ Object.assign(tests, {
     const { parseJsonc } = extension().cpptools;
     assert.deepStrictEqual(parseJsonc('\ufeff{ "a": [1, // one\n /* two */ ], // end\n}'), { a: [1] });
   },
+
+  async 'reads a file full of comments quickly'() {
+    // The size is far beyond a real file, so that any search that starts over
+    // at each comma or bracket takes minutes instead of a fraction of a second.
+    const { parseJsonc } = extension().cpptools;
+    const lines = 20000;
+    const text = `{ "a": 1,\n${'// "x": 1, // old\n'.repeat(lines)}${'/* y */ '.repeat(lines)}//${'/'.repeat(lines)}\n` +
+      `"list": [${'[1, /* z */ ],\n'.repeat(lines)}], "b": 2,${' '.repeat(lines)}}`;
+    const start = Date.now();
+    const { a, b, list } = parseJsonc(text);
+    assert.deepStrictEqual([a, b, list.length, list[lines - 1]], [1, 2, lines, [1]]);
+    const took = Date.now() - start;
+    assert.ok(took < 3000, `took ${took} ms`);
+  },
 });
 
 async function run() {

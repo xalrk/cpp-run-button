@@ -111,27 +111,30 @@ function propertiesCompilerPath(uri, defaultCompilerPath) {
 
 // JSON with // and /* */ comments and trailing commas, as VS Code writes it.
 function parseJsonc(text) {
-  let out = '';
+  const out = [];
+  let comma = -1; // where in out the last comma is, if only space came after it
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     if (c === '"') {
       let end = i + 1;
       while (end < text.length && text[end] !== '"') end += text[end] === '\\' ? 2 : 1;
-      out += text.slice(i, end + 1);
+      out.push(text.slice(i, end + 1));
+      comma = -1;
       i = end;
     } else if (c === '/' && text[i + 1] === '/') {
       while (i < text.length && text[i] !== '\n') i++;
-      out += '\n';
+      out.push('\n');
     } else if (c === '/' && text[i + 1] === '*') {
       const end = text.indexOf('*/', i + 2);
       i = end < 0 ? text.length : end + 1;
-    } else if (c === ',' && /^(\s|\/\/.*|\/\*[\s\S]*?\*\/)*[}\]]/.test(text.slice(i + 1))) {
-      // Trailing comma: drop it.
     } else {
-      out += c;
+      if ((c === '}' || c === ']') && comma >= 0) out[comma] = ''; // trailing comma
+      if (c === ',') comma = out.length;
+      else if (!/\s/.test(c)) comma = -1;
+      out.push(c);
     }
   }
-  return JSON.parse(out.replace(/^\ufeff/, ''));
+  return JSON.parse(out.join('').replace(/^\ufeff/, ''));
 }
 
 module.exports = { ui, session, offerToHideRunButton, configuredCompiler, cxxDriver, parseJsonc };
