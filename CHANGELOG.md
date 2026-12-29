@@ -1,11 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 - A program that crashes now says so on Linux and macOS: the terminal shows `Segmentation fault` (or whatever ended
   the program), as a shell would. Until now it just stopped, with exit code 0.
-- The button never overwrites your own files. On Linux and macOS, `grades.cpp` next to a file or folder called
-  `grades` now builds `grades.run`; before, the compiler replaced the file, or failed on the folder.
+- On Linux and macOS, the button no longer overwrites a file of yours that has the program's name. `grades.cpp` next
+  to a folder called `grades`, or to a file of that name that isn't a compiled program, now builds `grades.run`;
+  before, the compiler replaced the file, or failed on the folder.
 - Clicking ▶ in a header explains that a header can't run by itself. It used to leave a precompiled header where the
   program belongs.
 - Libraries in `cppRunButton.compilerArgs`, such as `-lncurses`, now go after the source files, where the linker
@@ -17,12 +18,13 @@
   - Unsaved headers are saved even with `cppRunButton.followIncludes` turned off.
 - Several quick clicks can no longer start two builds at once, and a click that ends in an error message no longer
   cancels a build that is underway.
-- If the compiler finishes but leaves no program (because of an option like `-c`, or an antivirus), you get a message
-  instead of a button that hangs.
+- Options in `cppRunButton.compilerArgs` that leave no program to run, such as `-c` or `-fsyntax-only`, now give a
+  message. So does a compiler that finishes without making a program, or an antivirus that removes it. Until now the
+  button could hang, or run the program of an earlier build.
 - Windows: a compiler that isn't on your `PATH` now finds its own DLLs, and so do the programs it builds. Clicking
   again while a program runs waits until Windows has released its `.exe`.
 - Relative paths in `cppRunButton.compilerArgs`, such as `-Iinclude`, start from the file's folder even when no folder
-  is open. They used to start from your home folder.
+  is open. They used to start from your home folder, and still do with a compiler that is a `.cmd` or `.bat` file.
 - With several folders open, each folder can have its own `cppRunButton` settings.
 - `cppRunButton.compiler` works with the quotes that "Copy as path" adds, and `c_cpp_properties.json` is read even
   with a comment after a trailing comma.

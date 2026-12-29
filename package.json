@@ -2,7 +2,7 @@
   "name": "cpp-run-button",
   "displayName": "C++ Run Button",
   "description": "A ▶ button in the editor title bar that compiles the open C++ file with g++ and runs it.",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "publisher": "xalrk",
   "icon": "images/icon.png",
   "license": "MIT",
@@ -102,7 +102,7 @@
             "type": "string"
           },
           "default": [],
-          "markdownDescription": "Extra arguments passed to the compiler before the file name, for example `[\"-std=c++20\", \"-Wall\"]`."
+          "markdownDescription": "Extra arguments for the compiler, for example `[\"-std=c++20\", \"-Wall\"]`. They are placed before the file name, except that everything from the first library on (such as `-lncurses`) goes after the source files."
         },
         "cppRunButton.clearTerminal": {
           "type": "boolean",
@@ -123,7 +123,7 @@
             "type": "string"
           },
           "default": [],
-          "markdownDescription": "Extra source files to compile along with the open file, as full paths or paths relative to the open file's folder. Use this for sources that `cppRunButton.followIncludes` doesn't find."
+          "markdownDescription": "Extra source files to compile along with the open file, as full paths or paths relative to the open file's folder. Use this for sources that `cppRunButton.followIncludes` doesn't find. The headers these files include are followed too."
         }
       }
     }

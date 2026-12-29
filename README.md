@@ -120,18 +120,19 @@ fails, nothing is run.
 To give it a keyboard shortcut, open **Preferences: Open Keyboard Shortcuts**, search for
 `cppRunButton.run` and pick a key.
 
-The executable is written next to the source file: `hello` on Linux, macOS and WSL, `hello.exe` on native Windows. You
-may want to add these to your `.gitignore`.
+The executable is written next to the source file: `hello` on Linux, macOS and WSL, `hello.exe` on native Windows. If
+a folder called `hello` is already there, or a file that isn't a compiled program, the program is called `hello.run`
+instead, so your own file stays as it is. You may want to add these to your `.gitignore`.
 
 ## Settings
 
 | Setting | Default | Description |
 | --- | --- | --- |
 | `cppRunButton.compiler` | `""` | Compiler to run: a name on your `PATH` (`g++`, `clang++`) or a full path, e.g. `C:\msys64\ucrt64\bin\g++.exe`. When empty, `g++` from your `PATH` is used, or else the compiler set up in Microsoft's C/C++ extension. |
-| `cppRunButton.compilerArgs` | `[]` | Extra arguments placed before the file name, e.g. `["-std=c++20", "-Wall", "-O2"]`. |
+| `cppRunButton.compilerArgs` | `[]` | Extra arguments for the compiler, e.g. `["-std=c++20", "-Wall", "-O2"]`. They are placed before the file name, except that everything from the first library on (such as `-lncurses`) goes after the source files, where the linker needs it. |
 | `cppRunButton.clearTerminal` | `true` | Clear the terminal on each click, so it shows only the latest build and run. Set to `false` to keep the output of earlier runs above it. |
 | `cppRunButton.followIncludes` | `true` | Also compile the `.cpp` file next to each `#include "x.h"` header (`x.cpp`, `x.cc` or `x.cxx`), following includes through those files too. |
-| `cppRunButton.extraSources` | `[]` | Extra source files to compile with the open file, as full paths or paths relative to its folder, e.g. `["helpers.cpp", "../shared/math.cpp"]`. |
+| `cppRunButton.extraSources` | `[]` | Extra source files to compile with the open file, as full paths or paths relative to its folder, e.g. `["helpers.cpp", "../shared/math.cpp"]`. The headers these files include are followed too. |
 
 The open file is compiled together with the `.cpp` files that go with the headers it includes: `#include "util.h"`
 adds `util.cpp` from the same folder, and so on through the headers those files include. Sources that don't follow
