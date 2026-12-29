@@ -98,7 +98,10 @@ async function buildAndRun(uri) {
     return { built: true };
   }
 
-  const execution = noFolderOpen
+  // Outside Windows the program always goes through run-in-dir.js, because the
+  // terminal reports a program killed by a signal (a segmentation fault, say)
+  // as having ended with exit code 0, and there is no shell to say otherwise.
+  const execution = noFolderOpen || process.platform !== 'win32'
     ? new vscode.ProcessExecution(process.execPath, [path.join(__dirname, 'run-in-dir.js'), dir, exe], {
       ...cwdOptions,
       env: { ELECTRON_RUN_AS_NODE: '1' },
