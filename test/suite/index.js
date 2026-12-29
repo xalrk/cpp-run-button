@@ -382,6 +382,339 @@ Object.assign(tests, {
   },
 });
 
+// Sets one of our settings for the duration of `action`.
+async function withSetting(name, value, action) {
+  const config = vscode.workspace.getConfiguration('cppRunButton');
+  await config.update(name, value, vscode.ConfigurationTarget.Global);
+  try {
+    return await action();
+  } finally {
+    await config.update(name, undefined, vscode.ConfigurationTarget.Global);
+  }
+}
+
+// Collects the notifications shown while `action` runs.
+async function notificationsDuring(action) {
+  const { ui } = extension();
+  const shown = [];
+  const saved = { ...ui };
+  ui.error = ui.warning = (message) => shown.push(message);
+  try {
+    await action();
+  } finally {
+    Object.assign(ui, saved);
+  }
+  return shown;
+}
+
+async function replaceFirstLine(document, text) {
+  const edit = new vscode.WorkspaceEdit();
+  edit.replace(document.uri, document.lineAt(0).range, text);
+  await vscode.workspace.applyEdit(edit);
+}
+
+// What a student runs into: odd names, crashes, files in the way.
+Object.assign(tests, {
+  async 'handles quotes, symbols and other alphabets in the path'() {
+    const names = ["it's", 'say "hi"', 'Übung ñ 日本語', '$HOME `id` $(id)', 'a&b;c|d', '-dash', '100% #1', 'back\\slash'];
+    for (const name of process.platform === 'win32' ? [names[0], names[2], names[3], names[5]] : names) {
+      write(path.join(name, 'util.h'), 'int five();\n');
+      write(path.join(name, 'util.cpp'), 'int five() { return 5; }\n');
+      await open(write(path.join(name, `${name}.cpp`), '#include "util.h"\nint main() { return five(); }\n'));
+      assert.deepStrictEqual(await runButton(), { built: true, exitCode: 5 }, name);
+    }
+  },
+
+  async 'reports a crash instead of a clean exit'() {
+    if (process.platform === 'win32') throw new Skip('Windows has no signals');
+    await open(write('crash.cpp', '#include <csignal>\nint main() { std::raise(SIGSEGV); }\n'));
+    assert.deepStrictEqual(await runButton(), { built: true, exitCode: 139 });
+    await open(write('abort.cpp', '#include <stdexcept>\nint main() { throw std::runtime_error("no"); }\n'));
+    assert.deepStrictEqual(await runButton(), { built: true, exitCode: 134 });
+  },
+
+  async 'names the crash in the terminal'() {
+    if (!global.standInEditor) throw new Skip('the editor does not show tests what the terminal printed');
+    await open(write('divide.cpp', '#include <csignal>\n#include <iostream>\nint main() { std::cout << "before" << std::endl; std::raise(SIGFPE); }\n'));
+    await runButton();
+    assert.match(global.standInEditor.terminal.output, /before\n[^]*Floating point exception/);
+  },
+
+  async 'refuses a path in which the editor would replace something'() {
+    await open(write('${env:HOME}.cpp', 'int main() { return 0; }\n'));
+    let result;
+    const shown = await notificationsDuring(async () => {
+      result = await runButton();
+    });
+    assert.deepStrictEqual(result, { built: false });
+    assert.match(shown.join(), /rename/);
+  },
+
+  async 'says that a header can\'t be run'() {
+    write(path.join('header', 'shape.cpp'), '#include "shape.h"\nint area() { return 1; }\n');
+    await open(write(path.join('header', 'shape.h'), '#pragma once\nint area();\n'));
+    let result;
+    const shown = await notificationsDuring(async () => {
+      result = await runButton();
+    });
+    assert.deepStrictEqual(result, { built: false });
+    assert.match(shown.join(), /shape\.h.*header/);
+    assert.ok(!fs.existsSync(path.join(dir, 'header', 'shape')), 'no precompiled header left behind');
+  },
+
+  async 'does not overwrite a file that is not a program'() {
+    if (process.platform === 'win32') throw new Skip('programs end in .exe on Windows');
+    const data = write(path.join('data', 'grades'), 'Ana 97\n');
+    await open(write(path.join('data', 'grades.cpp'),
+      '#include <fstream>\n#include <string>\nint main() { std::string n; int g; std::ifstream("grades") >> n >> g; return g; }\n'));
+    assert.deepStrictEqual(await runButton(), { built: true, exitCode: 97 });
+    assert.strictEqual(fs.readFileSync(data, 'utf8'), 'Ana 97\n');
+    // The second click finds its own program from the first one.
+    assert.deepStrictEqual(await runButton(), { built: true, exitCode: 97 });
+  },
+
+  async 'does not wait on or replace a named pipe'() {
+    if (process.platform === 'win32') throw new Skip('Windows has no pipes in folders');
+    const pipe = path.join(dir, 'fifo');
+    require('child_process').execFileSync('mkfifo', [pipe]);
+    await open(write('fifo.cpp', 'int main() { return 24; }\n'));
+    assert.deepStrictEqual(await runButton(), { built: true, exitCode: 24 });
+    assert.ok(fs.statSync(pipe).isFIFO());
+  },
+
+  async 'builds next to a folder with the same name'() {
+    fs.mkdirSync(path.join(dir, 'samename', 'game'), { recursive: true });
+    await open(write(path.join('samename', 'game.cpp'), 'int main() { return 21; }\n'));
+    assert.deepStrictEqual(await runButton(), { built: true, exitCode: 21 });
+  },
+
+  async 'says so when the build leaves no program to run'() {
+    await withSetting('compilerArgs', ['-fsyntax-only'], async () => {
+      await open(write('checked.cpp', 'int main() { return 0; }\n'));
+      let result;
+      const shown = await notificationsDuring(async () => {
+        result = await Promise.race([runButton(), new Promise((r) => setTimeout(r, 8000, 'stuck'))]);
+      });
+      assert.deepStrictEqual(result, { built: false, exitCode: 0 });
+      assert.match(shown.join(), /checked/);
+    });
+  },
+
+  async 'links libraries named in compilerArgs'() {
+    if (!findOnPath('ar')) throw new Skip('needs ar');
+    const { execFileSync } = require('child_process');
+    const source = write(path.join('lib', 'triple.cc'), 'int triple(int x) { return x * 3; }\n');
+    const object = path.join(dir, 'lib', 'triple.o');
+    execFileSync('g++', ['-c', source, '-o', object]);
+    execFileSync('ar', ['rcs', path.join(dir, 'lib', 'libtriple.a'), object]);
+    await open(write(path.join('lib', 'uses.cpp'), 'int triple(int);\nint main() { return triple(5) + EXTRA; }\n'));
+    for (const args of [
+      [`-L${path.join(dir, 'lib')}`, '-ltriple', '-DEXTRA=1'],
+      ['-DEXTRA=1', path.join(dir, 'lib', 'libtriple.a')],
+      ['-DEXTRA=1', '-L', path.join(dir, 'lib'), '-l', 'triple'],
+    ]) {
+      await withSetting('compilerArgs', args, async () => {
+        assert.deepStrictEqual(await runButton(), { built: true, exitCode: 16 }, args.join(' '));
+      });
+    }
+  },
+});
+
+// Finding the other files of a program.
+Object.assign(tests, {
+  async 'ignores includes that are commented out'() {
+    write(path.join('comments', 'old.h'), 'int answer();\n');
+    write(path.join('comments', 'old.cpp'), 'int answer() { return 1; }\n');
+    write(path.join('comments', 'new.h'), 'int answer();\n');
+    write(path.join('comments', 'new.cpp'), 'int answer() { return 2; }\n');
+    await open(write(path.join('comments', 'main.cpp'), [
+      'const char *url = "http://example.com/*"; // it\'s "fine',
+      '/*',
+      '#include "old.h"',
+      '*/',
+      'const char *text = R"(',
+      '#include "old.h"',
+      ')";',
+      '/* the new one */ #include "new.h" // not old.h',
+      'int main() { return answer() + 1\'0; }',
+      '',
+    ].join('\n')));
+    assert.deepStrictEqual(await runButton(), { built: true, exitCode: 12 });
+  },
+
+  async 'compiles a source once when it is reached by two paths'() {
+    if (process.platform === 'win32') throw new Skip('symbolic links need extra rights on Windows');
+    write(path.join('twopaths', 'shared', 'util.h'), '#pragma once\nint one();\n');
+    write(path.join('twopaths', 'shared', 'util.cpp'), 'int one() { return 1; }\n');
+    fs.symlinkSync('shared', path.join(dir, 'twopaths', 'link'));
+    await open(write(path.join('twopaths', 'main.cpp'),
+      '#include "shared/util.h"\n#include "link/util.h"\nint main() { return one(); }\n'));
+    assert.deepStrictEqual(await runButton(), { built: true, exitCode: 1 });
+    await withSetting('extraSources', ['link/util.cpp', 'main.cpp', './shared/util.cpp'], async () => {
+      assert.deepStrictEqual(await runButton(), { built: true, exitCode: 1 });
+    });
+  },
+
+  async 'follows the includes of extraSources'() {
+    write(path.join('extra2', 'deep.h'), 'int deep();\n');
+    write(path.join('extra2', 'deep.cpp'), 'int deep() { return 17; }\n');
+    write(path.join('extra2', 'helpers.cpp'), '#include "deep.h"\nint help() { return deep(); }\n');
+    await open(write(path.join('extra2', 'main.cpp'), 'int help();\nint main() { return help(); }\n'));
+    await withSetting('extraSources', ['helpers.cpp'], async () => {
+      assert.deepStrictEqual(await runButton(), { built: true, exitCode: 17 });
+    });
+  },
+
+  async 'saves unsaved headers when followIncludes is off'() {
+    const header = await open(write(path.join('dirty2', 'value.h'), 'inline int value() { return 1; }\n'));
+    await replaceFirstLine(header, 'inline int value() { return 15; }');
+    await open(write(path.join('dirty2', 'main.cpp'), '#include "value.h"\nint main() { return value(); }\n'));
+    await withSetting('followIncludes', false, async () => {
+      assert.deepStrictEqual(await runButton(), { built: true, exitCode: 15 });
+    });
+    assert.ok(!header.isDirty);
+  },
+});
+
+// Clicking while something is still going on.
+Object.assign(tests, {
+  async 'only the last of several quick clicks builds and runs'() {
+    let building = 0;
+    let most = 0;
+    const count = (change) => (e) => {
+      if (e.execution.task.definition.step !== 'build') return;
+      building += change;
+      most = Math.max(most, building);
+    };
+    const subscriptions = [vscode.tasks.onDidStartTask(count(1)), vscode.tasks.onDidEndTask(count(-1))];
+    try {
+      await open(write('clicks.cpp',
+        '#include <iostream>\n#include <fstream>\nint main() { std::ofstream("clicks.txt", std::ios::app) << "x"; return 8; }\n'));
+      const clicks = [];
+      for (const pause of [0, 1, 4, 8, 15, 30, 60]) {
+        clicks.push(runButton());
+        await new Promise((resolve) => setTimeout(resolve, pause));
+      }
+      const results = await Promise.all(clicks);
+      assert.deepStrictEqual(results.pop(), { built: true, exitCode: 8 });
+      assert.ok(results.every((r) => r.exitCode !== 8), JSON.stringify(results));
+      assert.strictEqual(fs.readFileSync(path.join(dir, 'clicks.txt'), 'utf8'), 'x');
+      assert.strictEqual(most, 1, 'two builds were writing the same program at once');
+    } finally {
+      subscriptions.forEach((s) => s.dispose());
+    }
+  },
+
+  async 'a click that can\'t build leaves the running build alone'() {
+    await open(write('first.cpp', '#include <iostream>\nint main() { return 18; }\n'));
+    const first = runButton();
+    await open(write('notes.h', '\n'));
+    await notificationsDuring(runButton);
+    assert.deepStrictEqual(await first, { built: true, exitCode: 18 });
+  },
+
+  async 'clicking again stops a program in an endless loop'() {
+    if (process.platform === 'win32') throw new Skip('Windows has no signals');
+    const pidFile = path.join(dir, 'loop.pid');
+    await open(write('loop.cpp',
+      '#include <csignal>\n#include <fstream>\n#include <unistd.h>\nint main() { std::signal(SIGHUP, SIG_IGN); std::ofstream("loop.pid") << getpid() << std::endl; for (;;) usleep(1000); }\n'));
+    const first = runButton();
+    await waitFor(() => fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8').endsWith('\n'));
+    const pid = Number(fs.readFileSync(pidFile, 'utf8'));
+    try {
+      await open(write('next.cpp', 'int main() { return 19; }\n'));
+      assert.deepStrictEqual(await runButton(), { built: true, exitCode: 19 });
+      await first;
+      await waitFor(() => {
+        try {
+          process.kill(pid, 0);
+          return false;
+        } catch {
+          return true;
+        }
+      }, 5000);
+    } catch (err) {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {}
+      throw err;
+    }
+  },
+
+  async 'Ctrl+C reaches the program once'() {
+    if (process.platform === 'win32') throw new Skip('Windows has no signals');
+    await open(write('ctrlc.cpp', [
+      '#include <csignal>',
+      '#include <fstream>',
+      '#include <unistd.h>',
+      'volatile std::sig_atomic_t n = 0;',
+      'int main() {',
+      '  std::signal(SIGINT, [](int) { n = n + 1; });',
+      '  std::ofstream("ctrlc.ready") << "1";',
+      '  while (n == 0) usleep(1000);',
+      '  usleep(300000); usleep(300000);',
+      '  return 40 + n;',
+      '}',
+      '',
+    ].join('\n')));
+    let pid;
+    const subscription = vscode.tasks.onDidStartTaskProcess((e) => {
+      if (e.execution.task.definition.step === 'run') pid = e.processId;
+    });
+    try {
+      const running = runButton();
+      await waitFor(() => fs.existsSync(path.join(dir, 'ctrlc.ready')) && pid !== undefined);
+      // The terminal sends Ctrl+C to every process in the group.
+      process.kill(-pid, 'SIGINT');
+      assert.deepStrictEqual(await running, { built: true, exitCode: 41 });
+    } finally {
+      subscription.dispose();
+    }
+  },
+
+  async 'does not pass its own environment on to the program'() {
+    await open(write('env.cpp', '#include <cstdlib>\nint main() { return std::getenv("ELECTRON_RUN_AS_NODE") ? 1 : 0; }\n'));
+    assert.deepStrictEqual(await runButton(), { built: true, exitCode: 0 });
+  },
+});
+
+// Settings and Microsoft's configuration, as people write them.
+Object.assign(tests, {
+  async 'accepts the compiler path with the quotes "Copy as path" adds'() {
+    await withSetting('compiler', `"${findOnPath('g++')}" `, async () => {
+      await open(write('quoted.cpp', 'int main() { return 22; }\n'));
+      assert.deepStrictEqual(await runButton(), { built: true, exitCode: 22 });
+    });
+  },
+
+  async 'uses the settings of the folder the file is in'() {
+    if (!folderOpen) throw new Skip('needs a folder open');
+    const file = write('scoped.cpp', 'int main() { return ANSWER; }\n');
+    const config = vscode.workspace.getConfiguration('cppRunButton', vscode.Uri.file(file));
+    const target = vscode.ConfigurationTarget.WorkspaceFolder;
+    await config.update('compilerArgs', ['-DANSWER=25'], target);
+    try {
+      await open(file);
+      assert.deepStrictEqual(await runButton(), { built: true, exitCode: 25 });
+    } finally {
+      await config.update('compilerArgs', undefined, target);
+    }
+  },
+
+  async 'accepts a single string where a setting wants a list'() {
+    write(path.join('strings', 'more.cpp'), 'int more() { return ANSWER; }\n');
+    await open(write(path.join('strings', 'main.cpp'), 'int more();\nint main() { return more(); }\n'));
+    await withSetting('compilerArgs', '-DANSWER=23', () => withSetting('extraSources', 'more.cpp', async () => {
+      assert.deepStrictEqual(await runButton(), { built: true, exitCode: 23 });
+    }));
+  },
+
+  async 'reads a trailing comma that is followed by a comment'() {
+    const { parseJsonc } = extension().cpptools;
+    assert.deepStrictEqual(parseJsonc('\ufeff{ "a": [1, // one\n /* two */ ], // end\n}'), { a: [1] });
+  },
+});
+
 async function run() {
   await vscode.extensions.getExtension('xalrk.cpp-run-button').activate();
   // No real notifications: tests that care about the question set their own.

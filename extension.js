@@ -11,13 +11,19 @@ const TASK_SOURCE = 'C++ Run Button';
 
 let extensionContext;
 
+// Replaced by the tests, which can't see notifications.
+const ui = {
+  error: (message) => vscode.window.showErrorMessage(message),
+  warning: (message) => vscode.window.showWarningMessage(message),
+};
+
 function activate(context) {
   extensionContext = context;
   context.subscriptions.push(
     vscode.commands.registerCommand('cppRunButton.run', buildAndRun)
   );
   // What vscode.extensions.getExtension(...).exports gives, for the tests.
-  return { cpptools };
+  return { cpptools, ui };
 }
 
 function deactivate() {}
@@ -29,17 +35,28 @@ function deactivate() {}
 let clicks = 0;
 let latestClick = 0;
 
+// Files the editor treats as C++ but that are only ever #included.
+const HEADER = /\.(h|hpp|hh|hxx|h\+\+|inl|ipp|tpp|txx)$/i;
+
 // Compiles the file with the configured compiler, then runs the executable
 // next to it. The result is returned so tests can check what happened.
 async function buildAndRun(uri) {
   const click = ++clicks;
   const document = await findDocument(uri);
   if (!document) {
-    vscode.window.showErrorMessage('Open a C++ file to build and run it.');
+    ui.error('Open a C++ file to build and run it.');
     return { built: false };
   }
   if (document.isUntitled || document.uri.scheme !== 'file') {
-    vscode.window.showWarningMessage('Save this file to disk before running it.');
+    ui.warning('Save this file to disk before running it.');
+    return { built: false };
+  }
+  if (HEADER.test(document.uri.fsPath)) {
+    // g++ would turn it into a precompiled header, under the program's name.
+    ui.warning(
+      `${path.basename(document.uri.fsPath)} is a header file, which can't run by itself. ` +
+        'Open the .cpp file that has main() and run that.'
+    );
     return { built: false };
   }
   if (document.isDirty && !(await document.save())) {
@@ -50,8 +67,10 @@ async function buildAndRun(uri) {
 
   const file = document.uri.fsPath;
   const dir = path.dirname(file);
-  const name = path.parse(file).name;
-  const exe = path.join(dir, process.platform === 'win32' ? `${name}.exe` : name);
+  const exe = programPath(file);
+  if (!exe) {
+    return { built: false };
+  }
 
   const config = vscode.workspace.getConfiguration('cppRunButton', document.uri);
   const compiler = findCompiler(config, document.uri);
@@ -60,15 +79,20 @@ async function buildAndRun(uri) {
   }
   // Other source files the program needs: the ones that go with the headers
   // it includes, plus any the user listed.
-  const found = config.get('followIncludes', true)
-    ? findIncludedSources(file)
-    : { sources: [], visited: [] };
-  const extra = config.get('extraSources', []).map((p) => path.resolve(dir, p));
-  const sources = [...new Set([...found.sources, ...extra])].filter((s) => !samePath(s, file));
+  const extra = asList(config.get('extraSources', [])).map((p) => path.resolve(dir, p));
+  const found = findIncludedSources([file, ...extra], config.get('followIncludes', true));
+  const sources = uniquePaths([file, ...found.sources, ...extra]).slice(1);
   if (!(await saveDirty([...found.visited, ...sources]))) {
     return { built: false };
   }
-  const args = [...config.get('compilerArgs', []), file, ...sources, '-o', exe];
+  // The editor replaces ${...} in a task's arguments, and nothing escapes it.
+  const unusable = [file, ...found.sources].find((p) => p.includes('${'));
+  if (unusable) {
+    ui.error(`Can't build ${unusable}: rename it so that its path doesn't contain "\${".`);
+    return { built: false };
+  }
+  const { options, libraries } = splitCompilerArgs(asList(config.get('compilerArgs', [])));
+  const args = [...options, file, ...sources, ...libraries, '-o', exe];
   const scope = vscode.workspace.getWorkspaceFolder(document.uri) || vscode.TaskScope.Workspace;
 
   // A program still waiting for input would keep its terminal busy, and on
@@ -78,6 +102,7 @@ async function buildAndRun(uri) {
   }
   latestClick = click;
   await stopRunningTasks();
+  await untilUnlocked(exe);
   if (click !== latestClick) {
     return { built: false };
   }
@@ -89,7 +114,8 @@ async function buildAndRun(uri) {
   // and doesn't care, and the program is started through run-in-dir.js,
   // which moves into the file's folder first.
   const noFolderOpen = !vscode.workspace.workspaceFolders || vscode.workspace.workspaceFolders.length === 0;
-  const cwdOptions = { cwd: noFolderOpen ? os.homedir() : dir };
+  const env = compilerEnv(compiler);
+  const cwdOptions = { cwd: noFolderOpen ? os.homedir() : dir, env };
 
   const build = await runTask(
     { type: TASK_TYPE, step: 'build', file },
@@ -98,7 +124,7 @@ async function buildAndRun(uri) {
     { clear: config.get('clearTerminal', true), focus: false, echo: true }
   );
   if (!build.started) {
-    vscode.window.showErrorMessage(`Couldn't start the compiler "${compiler}".`);
+    ui.error(`Couldn't start the compiler "${compiler}".`);
     return { built: false };
   }
   if (build.exitCode !== 0) {
@@ -108,17 +134,26 @@ async function buildAndRun(uri) {
     return { built: true };
   }
 
+  if (!fs.existsSync(exe)) {
+    ui.error(
+      `The compiler finished without an error, but there is no program at ${exe}. ` +
+        'Check "cppRunButton.compilerArgs" for options that skip linking, such as -c, ' +
+        'and check that your antivirus didn\'t remove the program.'
+    );
+    return { built: false, exitCode: 0 };
+  }
+
   // Outside Windows the program always goes through run-in-dir.js, because the
   // terminal reports a program killed by a signal (a segmentation fault, say)
   // as having ended with exit code 0, and there is no shell to say otherwise.
   const execution = noFolderOpen || process.platform !== 'win32'
     ? new vscode.ProcessExecution(process.execPath, [path.join(__dirname, 'run-in-dir.js'), dir, exe], {
       ...cwdOptions,
-      env: { ELECTRON_RUN_AS_NODE: '1' },
+      env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
     })
     : new vscode.ProcessExecution(exe, [], cwdOptions);
-  // The build step already echoed what is going on, and in the no-folder case
-  // the command line would only show the editor's own executable. It shares
+  // The build step already echoed what is going on, and the
+  // command line would mostly show the editor's own executable. It shares
   // the build's terminal, so clearing there (cppRunButton.clearTerminal)
   // already covers this step.
   const run = await runTask(
@@ -130,16 +165,97 @@ async function buildAndRun(uri) {
   return { built: true, exitCode: run.exitCode };
 }
 
+// Where the program for a source file goes: next to it, under the same name.
+// On Linux and macOS that name has no extension, so it can already belong to a
+// folder or to a file of the user's (grades.cpp reading a file called grades),
+// and the compiler would overwrite the file. The program is then called
+// grades.out. Shows an error and returns undefined if that is taken too.
+function programPath(file) {
+  const base = path.join(path.dirname(file), path.parse(file).name);
+  if (process.platform === 'win32') return `${base}.exe`;
+  const candidates = [base, `${base}.out`];
+  const exe = candidates.find(isFreeForProgram);
+  if (!exe) {
+    ui.error(
+      `Can't write the program: ${candidates.join(' and ')} already exist and aren't compiled programs.`
+    );
+  }
+  return exe;
+}
+
+// The first bytes of compiled programs (ELF, Mach-O in its variants, and
+// Windows .exe files), and of the precompiled headers that version 0.4.0 and
+// older left behind when the button was clicked in a header.
+const PROGRAM_MAGIC = /^(7f454c46|feedfac[ef]|c[ef]faedfe|cafebabe|4d5a|67706368)/;
+
+function isFreeForProgram(p) {
+  let fd;
+  try {
+    // Opening a named pipe would wait for someone to write to it.
+    if (!fs.statSync(p).isFile()) return false;
+    fd = fs.openSync(p, 'r');
+    const start = Buffer.alloc(4);
+    const length = fs.readSync(fd, start, 0, 4, 0);
+    return length === 0 || PROGRAM_MAGIC.test(start.toString('hex', 0, length));
+  } catch (err) {
+    return err.code === 'ENOENT';
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+// A list setting may hold a single string, since nothing stops people from
+// writing "compilerArgs": "-Wall".
+function asList(value) {
+  return value ? [].concat(value) : [];
+}
+
+// Libraries only count if they come after the files that use them, so from the
+// first library on, compilerArgs go behind the source files.
+function splitCompilerArgs(args) {
+  const first = args.findIndex((a) => /^-l|^-Wl,|\.(a|lib|dylib|so(\.\d+)*)$/.test(a));
+  return first < 0
+    ? { options: args, libraries: [] }
+    : { options: args.slice(0, first), libraries: args.slice(first) };
+}
+
+// On Windows, a MinGW compiler needs the DLLs in its own folder, and so do the
+// programs it makes (libstdc++-6.dll). Without them both end without a word.
+// They are found through PATH, so a compiler given by its path gets its folder
+// added there.
+function compilerEnv(compiler) {
+  if (process.platform !== 'win32' || !/[\\/]/.test(compiler)) return {};
+  return { PATH: `${path.dirname(compiler)};${process.env.PATH || ''}` };
+}
+
+// Windows locks the .exe of a running program, and the editor reports a task
+// as ended slightly before its process is gone.
+async function untilUnlocked(exe) {
+  if (process.platform !== 'win32') return;
+  for (let tries = 0; tries < 30; tries++) {
+    try {
+      fs.closeSync(fs.openSync(exe, 'r+'));
+      return;
+    } catch (err) {
+      if (err.code === 'ENOENT') return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
 // The compiler to use: the cppRunButton.compiler setting if the user set it,
 // otherwise g++ from PATH, otherwise the compiler Microsoft C/C++ is set up
 // with. Checked up front because a task whose program doesn't exist never
 // reports that it ended. Shows an error and returns undefined if none is found.
 function findCompiler(config, uri) {
   const setting = config.inspect('compiler') || {};
-  const chosen = [setting.workspaceFolderValue, setting.workspaceValue, setting.globalValue].find(Boolean);
+  // Without the quotes that "Copy as path" in Windows puts around a path.
+  const chosen = [setting.workspaceFolderValue, setting.workspaceValue, setting.globalValue]
+    .map((value) => (typeof value === 'string' ? value.trim().replace(/^"(.*)"$/, '$1') : ''))
+    .find(Boolean);
   if (chosen) {
     if (findExecutable(chosen)) return chosen;
-    vscode.window.showErrorMessage(
+    ui.error(
       `Couldn't find the compiler "${chosen}" set in "cppRunButton.compiler". ` +
         'Check that it is installed, and use its full path if it is not on your PATH.'
     );
@@ -150,7 +266,7 @@ function findCompiler(config, uri) {
   const configured = cpptools.configuredCompiler(uri);
   if (configured && findExecutable(configured)) return configured;
 
-  vscode.window.showErrorMessage(
+  ui.error(
     'Couldn\'t find g++. Install it and make sure it is on your PATH, ' +
       'or set "cppRunButton.compiler" to the full path of your compiler.'
   );
@@ -167,16 +283,22 @@ const SOURCE_EXTENSIONS = ['.cpp', '.cc', '.cxx'];
 // `#include "stack.cpp"` pattern for templates) is left out, since compiling it
 // again on its own would define everything twice.
 //
+// The search starts from all of `files`. With followSources off it only goes
+// through the headers.
+//
 // Returns { sources, visited }: visited is every file read on the way, so
 // their unsaved edits can be saved before the build.
-function findIncludedSources(file) {
-  const seen = new Set([file]);
+function findIncludedSources(files, followSources) {
+  const seen = new Set(files.map(fileKey));
   const included = new Set();
   const sources = [];
-  const queue = [file];
+  const visited = [...files];
+  const queue = [...files];
   const visit = (p) => {
-    if (seen.has(p) || !fs.existsSync(p)) return false;
-    seen.add(p);
+    const key = fileKey(p);
+    if (seen.has(key) || !isFile(p)) return false;
+    seen.add(key);
+    visited.push(p);
     queue.push(p);
     return true;
   };
@@ -184,18 +306,28 @@ function findIncludedSources(file) {
     const current = queue.pop();
     const text = readCurrent(current);
     if (text === undefined) continue;
-    for (const match of text.matchAll(/^\s*#\s*include\s*"([^"]+)"/gm)) {
+    for (const match of withoutComments(text).matchAll(/^\s*#\s*include\s*"([^"\n]+)"/gm)) {
       const header = path.resolve(path.dirname(current), match[1]);
-      included.add(header);
+      included.add(fileKey(header));
       visit(header); // headers can include other headers
-      const base = header.replace(/\.(h|hpp|hh|hxx)$/i, '');
+      if (!followSources) continue;
+      const base = header.replace(/\.(h|hpp|hh|hxx|h\+\+)$/i, '');
       if (base === header) continue; // not a header, e.g. #include "impl.cpp"
       // Only the first match, so foo.cpp and a stray foo.cc aren't both linked.
-      const source = SOURCE_EXTENSIONS.map((ext) => base + ext).find((s) => fs.existsSync(s));
+      const source = SOURCE_EXTENSIONS.map((ext) => base + ext).find(isFile);
       if (source && visit(source)) sources.push(source);
     }
   }
-  return { sources: sources.filter((s) => !included.has(s)), visited: [...seen] };
+  return { sources: sources.filter((s) => !included.has(fileKey(s))), visited };
+}
+
+// C++ code with its comments and raw strings blanked out, so that an #include
+// inside one doesn't count. Ordinary strings and character literals are matched
+// too, since they can contain what looks like the start of a comment.
+function withoutComments(text) {
+  const token =
+    /R"([^()\\\s]{0,16})\([\s\S]*?\)\1"|"(?:\\[\s\S]|[^"\\\n])*"|(?<![0-9a-fA-F])'(?:\\.|[^'\\\n])*'|\/\/.*|\/\*[\s\S]*?(?:\*\/|$)/g;
+  return text.replace(token, (t) => (/^(\/|R)/.test(t) ? ' ' : t));
 }
 
 // A file's text as the editor has it, so includes added but not yet saved
@@ -210,9 +342,31 @@ function readCurrent(file) {
   }
 }
 
+function isFile(p) {
+  try {
+    return fs.statSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+
+// The same text for every path that leads to the same file: through a symbolic
+// link, or in other capitals where the file system ignores those (Windows, and
+// macOS by default).
+function fileKey(p) {
+  try {
+    return fs.realpathSync.native(p);
+  } catch {
+    return path.normalize(p);
+  }
+}
+
 function samePath(a, b) {
-  const norm = (p) => (process.platform === 'win32' ? path.normalize(p).toLowerCase() : path.normalize(p));
-  return norm(a) === norm(b);
+  return fileKey(a) === fileKey(b);
+}
+
+function uniquePaths(paths) {
+  return [...new Map(paths.map((p) => [fileKey(p), p]).reverse()).values()].reverse();
 }
 
 // Saves unsaved edits in these files, so the build doesn't compile stale
@@ -240,13 +394,6 @@ async function findDocument(uri) {
 // Looks a command up the way the OS would: a path is checked directly, a bare
 // name is searched for on PATH (with PATHEXT extensions on Windows).
 function findExecutable(command) {
-  const isFile = (p) => {
-    try {
-      return fs.statSync(p).isFile();
-    } catch {
-      return false;
-    }
-  };
   const extensions = process.platform === 'win32'
     ? ['', ...(process.env.PATHEXT || '.EXE;.CMD;.BAT;.COM').split(';')]
     : [''];
