@@ -91,11 +91,13 @@
       "properties": {
         "cppRunButton.compiler": {
           "type": "string",
+          "scope": "resource",
           "default": "",
           "markdownDescription": "Compiler to run: a name on your `PATH` (`g++`, `clang++`) or a full path. When empty, `g++` from your `PATH` is used, or else the compiler the Microsoft C/C++ extension is set up with."
         },
         "cppRunButton.compilerArgs": {
           "type": "array",
+          "scope": "resource",
           "items": {
             "type": "string"
           },
@@ -104,16 +106,19 @@
         },
         "cppRunButton.clearTerminal": {
           "type": "boolean",
+          "scope": "resource",
           "default": true,
           "markdownDescription": "Clear the terminal on each click, so it shows only the latest build and run. Turn off to keep the output of earlier runs above it."
         },
         "cppRunButton.followIncludes": {
           "type": "boolean",
+          "scope": "resource",
           "default": true,
           "markdownDescription": "Also compile the `.cpp` file that goes with each header you include: `#include \"util.h\"` adds `util.cpp` (or `.cc`, `.cxx`) from the header's folder if it exists, and so on through the files that includes."
         },
         "cppRunButton.extraSources": {
           "type": "array",
+          "scope": "resource",
           "items": {
             "type": "string"
           },
