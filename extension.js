@@ -92,6 +92,14 @@ async function buildAndRun(uri) {
     return { built: false };
   }
   const compilerArgs = asList(config.get('compilerArgs', []));
+  const stopsEarly = optionWithoutProgram(compilerArgs);
+  if (stopsEarly) {
+    ui.error(
+      `The option "${stopsEarly}" in "cppRunButton.compilerArgs" makes the compiler stop before there is ` +
+        'a program to run. Remove it to build and run this file.'
+    );
+    return { built: false };
+  }
   const { options, libraries } = splitCompilerArgs(compilerArgs);
   const args = [...options, file, ...sources, ...libraries, '-o', exe];
   const scope = vscode.workspace.getWorkspaceFolder(document.uri) || vscode.TaskScope.Workspace;
@@ -128,6 +136,8 @@ async function buildAndRun(uri) {
   const compilerFile = findExecutable(compiler);
   const compileInDir = noFolderOpen && compilerArgs.length > 0 && !/\.(cmd|bat)$/i.test(compilerFile);
 
+  const earlier = fileState(exe);
+  const buildStart = Date.now();
   const build = await runTask(
     { type: TASK_TYPE, step: 'build', file },
     scope,
@@ -147,9 +157,14 @@ async function buildAndRun(uri) {
     return { built: true };
   }
 
-  if (!fs.existsSync(exe)) {
+  // An earlier program that the compiler left alone must not pass for the new
+  // one. It counts as left alone only if it is also older than this build,
+  // since some USB sticks round times to two seconds.
+  const built = fileState(exe);
+  const leftAlone = built && built === earlier && fs.statSync(exe).mtimeMs < buildStart - 2000;
+  if (!built || leftAlone) {
     ui.error(
-      `The compiler finished without an error, but there is no program at ${exe}. ` +
+      `The compiler finished without an error, but there is no ${leftAlone ? 'new ' : ''}program at ${exe}. ` +
         'Check "cppRunButton.compilerArgs" for options that skip linking, such as -c, ' +
         'and check that your antivirus didn\'t remove the program.'
     );
@@ -212,6 +227,27 @@ function isFreeForProgram(p) {
   } finally {
     if (fd !== undefined) fs.closeSync(fd);
   }
+}
+
+// Something that changes when a file is written again, or undefined if there is
+// no such file.
+function fileState(p) {
+  try {
+    const { ino, size, mtimeMs } = fs.statSync(p);
+    return [ino, size, mtimeMs].join();
+  } catch {
+    return undefined;
+  }
+}
+
+// The first option that makes the compiler stop before linking, if any. With
+// most of these it would write something else under the program's name: an
+// object file, assembler code, or preprocessed source.
+function optionWithoutProgram(args) {
+  return args.find((arg, i) =>
+    /^(-c|-S|-E|-MM?|-fsyntax-only|--compile|--assemble|--preprocess)$/.test(arg) &&
+    // -Xlinker -E is an option for the linker.
+    !/^-X(linker|assembler|preprocessor|clang)$/.test(args[i - 1]));
 }
 
 // A list setting may hold a single string, since nothing stops people from

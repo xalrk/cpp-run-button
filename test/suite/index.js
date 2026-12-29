@@ -508,16 +508,60 @@ Object.assign(tests, {
     assert.strictEqual(fs.readFileSync(path.join(dir, 'contest', 'ride.out'), 'utf8'), '26\n');
   },
 
-  async 'says so when the build leaves no program to run'() {
-    await withSetting('compilerArgs', ['-fsyntax-only'], async () => {
-      await open(write('checked.cpp', 'int main() { return 0; }\n'));
+  async 'says so when an option leaves no program to run'() {
+    for (const option of ['-c', '-S', '-E', '-fsyntax-only']) {
+      const folder = `option${option}`;
+      const source = write(path.join(folder, 'part.cpp'), 'int main() { return 30; }\n');
+      const document = await open(source);
+      const clickWithOption = () => withSetting('compilerArgs', ['-Wall', option], async () => {
+        let result;
+        const before = fs.readdirSync(path.join(dir, folder));
+        const shown = await notificationsDuring(async () => {
+          result = await runButton();
+        });
+        assert.deepStrictEqual(result, { built: false }, option);
+        assert.ok(shown.length === 1 && shown[0].includes(`"${option}"`), shown.join());
+        assert.deepStrictEqual(fs.readdirSync(path.join(dir, folder)), before, option);
+      });
+      // Several times, since a leftover would only be in the way of a later click.
+      for (let click = 0; click < 3; click++) await clickWithOption();
+      assert.deepStrictEqual(await runButton(), { built: true, exitCode: 30 }, option);
+      const names = fs.readdirSync(path.join(dir, folder)).sort();
+      assert.deepStrictEqual(names, [process.platform === 'win32' ? 'part.exe' : 'part', 'part.cpp']);
+      // Now there is an earlier program that could be run by mistake.
+      await replaceFirstLine(document, 'int main() { return 31; }');
+      await clickWithOption();
+      assert.deepStrictEqual(await runButton(), { built: true, exitCode: 31 }, option);
+    }
+  },
+
+  async 'passes an option for the linker that looks like -E'() {
+    if (process.platform !== 'linux') throw new Skip('needs the GNU linker');
+    await withSetting('compilerArgs', ['-Xlinker', '-E'], async () => {
+      await open(write('exports.cpp', 'int main() { return 32; }\n'));
+      assert.deepStrictEqual(await runButton(), { built: true, exitCode: 32 });
+    });
+  },
+
+  async 'does not run an earlier program when the compiler made no new one'() {
+    const file = write('checked.cpp', 'int main() { return 33; }\n');
+    const exe = path.join(dir, process.platform === 'win32' ? 'checked.exe' : 'checked');
+    await open(file);
+    const clickWithoutBuilding = () => withSetting('compilerArgs', ['--version'], async () => {
       let result;
       const shown = await notificationsDuring(async () => {
         result = await Promise.race([runButton(), new Promise((r) => setTimeout(r, 8000, 'stuck'))]);
       });
       assert.deepStrictEqual(result, { built: false, exitCode: 0 });
-      assert.match(shown.join(), /checked/);
+      assert.match(shown.join(), /no (new )?program at .*checked/);
     });
+    await clickWithoutBuilding();
+    assert.deepStrictEqual(await runButton(), { built: true, exitCode: 33 });
+    const yesterday = Date.now() / 1000 - 86400;
+    fs.utimesSync(exe, yesterday, yesterday);
+    await clickWithoutBuilding();
+    assert.ok(fs.existsSync(exe), 'the earlier program is still there');
+    assert.deepStrictEqual(await runButton(), { built: true, exitCode: 33 });
   },
 
   async 'links libraries named in compilerArgs'() {
