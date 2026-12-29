@@ -468,6 +468,10 @@ let nextTaskId = Date.now();
 // and a click in that moment has to know about the task too.
 const unfinished = new Set();
 
+// The ids of tasks that never reported their end after they were stopped. The
+// editor goes on listing them, but no click waits for one a second time.
+const givenUp = new Set();
+
 // Runs one task and resolves when it ends. Tasks are matched by an id in
 // their definition rather than by TaskExecution, since the end events can
 // arrive before executeTask() resolves for a process that exits immediately.
@@ -520,7 +524,10 @@ function runTask(definition, scope, execution, { clear, focus, echo }) {
 // rather than polling tasks.taskExecutions, which still lists a task while
 // its end event is being delivered.
 function stopRunningTasks() {
-  const listed = () => vscode.tasks.taskExecutions.filter((e) => e.task.definition.type === TASK_TYPE);
+  const ours = () => vscode.tasks.taskExecutions.filter((e) => e.task.definition.type === TASK_TYPE);
+  const listed = () => ours().filter((e) => !givenUp.has(e.task.definition.id));
+  // In case one is running after all.
+  ours().filter((e) => givenUp.has(e.task.definition.id)).forEach((e) => e.terminate());
   const running = new Set([...unfinished, ...listed().map((e) => e.task.definition.id)]);
   if (running.size === 0) return Promise.resolve();
 
@@ -543,7 +550,10 @@ function stopRunningTasks() {
     // Never leave the button stuck if an end event goes missing, and don't
     // wait for the same one again on the next click.
     const giveUp = setTimeout(() => {
-      running.forEach((id) => unfinished.delete(id));
+      running.forEach((id) => {
+        unfinished.delete(id);
+        givenUp.add(id);
+      });
       done();
     }, 5000);
     terminate();

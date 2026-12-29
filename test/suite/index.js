@@ -715,6 +715,32 @@ Object.assign(tests, {
     }
   },
 
+  async 'waits only once for a task whose end is never reported'() {
+    if (!global.standInEditor) throw new Skip('needs an editor that never reports the end');
+    if (process.platform === 'win32') throw new Skip('Windows has no execute permission');
+    const broken = write('not-a-compiler', 'no execute permission\n');
+    fs.chmodSync(broken, 0o644);
+    await open(write('patient.cpp', 'int main() { return 34; }\n'));
+    let started = false;
+    const subscription = vscode.tasks.onDidStartTask(() => {
+      started = true;
+    });
+    await withSetting('compiler', broken, async () => {
+      runButton(); // never finishes
+      await waitFor(() => started);
+    });
+    subscription.dispose();
+    const click = async () => {
+      const start = Date.now();
+      assert.deepStrictEqual(await runButton(), { built: true, exitCode: 34 });
+      return Date.now() - start;
+    };
+    const first = await click();
+    const second = await click();
+    assert.ok(first >= 4900, `the first click waits for the task to end, but took ${first} ms`);
+    assert.ok(second < 4900, `the second click took ${second} ms`);
+  },
+
   async 'Ctrl+C reaches the program once'() {
     if (process.platform === 'win32') throw new Skip('Windows has no signals');
     await open(write('ctrlc.cpp', [
