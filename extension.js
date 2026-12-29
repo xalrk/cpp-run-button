@@ -152,10 +152,9 @@ async function buildAndRun(uri) {
       env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
     })
     : new vscode.ProcessExecution(exe, [], cwdOptions);
-  // The build step already echoed what is going on, and the
-  // command line would mostly show the editor's own executable. It shares
-  // the build's terminal, so clearing there (cppRunButton.clearTerminal)
-  // already covers this step.
+  // The build step already echoed what is going on, and the command line would
+  // mostly show the editor's own executable. It shares the build's terminal, so
+  // clearing there (cppRunButton.clearTerminal) already covers this step.
   const run = await runTask(
     { type: TASK_TYPE, step: 'run', file },
     scope,
@@ -488,8 +487,12 @@ function stopRunningTasks() {
       .filter((e) => running.has(e.task.definition.id))
       .forEach((e) => e.terminate());
     const retry = setInterval(terminate, 250);
-    // Never leave the button stuck if an end event goes missing.
-    const giveUp = setTimeout(done, 5000);
+    // Never leave the button stuck if an end event goes missing, and don't
+    // wait for the same one again on the next click.
+    const giveUp = setTimeout(() => {
+      running.forEach((id) => unfinished.delete(id));
+      done();
+    }, 5000);
     terminate();
   });
 }
