@@ -25,10 +25,14 @@ function createDrive(files, locked = {}) {
     if (!entry) throw Object.assign(new Error(`no such file: ${p}`), { code: 'ENOENT' });
     return entry;
   };
+  let writes = 0;
   const drive = {
-    write: (p, text) => entries.set(key(p), { name: entries.has(key(p)) ? get(p).name : p, text }),
+    write: (p, text) => entries.set(key(p), { name: entries.has(key(p)) ? get(p).name : p, text, written: ++writes }),
     existsSync: (p) => entries.has(key(p)),
-    statSync: (p) => ({ isFile: () => Boolean(get(p)) }),
+    statSync: (p) => {
+      const { text, written } = get(p);
+      return { isFile: () => true, ino: 1, size: text.length, mtimeMs: written };
+    },
     readFileSync: (p) => get(p).text,
     realpathSync: { native: (p) => get(p).name },
     openSync: (p) => {
@@ -163,6 +167,15 @@ const tests = {
     const { tasks, messages } = await click(file, { folder: HOME, files: { [file]: '' }, removed: true });
     assert.deepStrictEqual(tasks.map((t) => t.step), ['build']);
     assert.match(messages.join(), /antivirus/);
+  },
+
+  async 'does not run an earlier .exe when the build made no new one'() {
+    const file = `${HOME}\\hello.cpp`;
+    const files = { [file]: '', [`${HOME}\\hello.exe`]: 'MZ' };
+    const { tasks, messages } = await click(file, { folder: HOME, files, removed: true });
+    assert.deepStrictEqual(tasks.map((t) => t.step), ['build']);
+    assert.match(messages.join(), /no new program/);
+    assert.deepStrictEqual((await click(file, { folder: HOME, files })).tasks.map((t) => t.step), ['build', 'run']);
   },
 };
 
