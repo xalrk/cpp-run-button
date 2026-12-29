@@ -103,8 +103,8 @@ function propertiesCompilerPath(uri, defaultCompilerPath) {
   const compilerPath = configuration && configuration.compilerPath;
   if (typeof compilerPath !== 'string') return undefined;
   const resolved = compilerPath
-    .replace(/\$\{default\}/g, defaultCompilerPath || '')
-    .replace(/\$\{workspaceFolder\}/g, folder.uri.fsPath);
+    .replace(/\$\{default\}/g, () => defaultCompilerPath || '')
+    .replace(/\$\{workspaceFolder\}/g, () => folder.uri.fsPath);
   // Other variables would need Microsoft's resolver, so leave those alone.
   return resolved.includes('${') ? undefined : resolved;
 }
@@ -125,13 +125,13 @@ function parseJsonc(text) {
     } else if (c === '/' && text[i + 1] === '*') {
       const end = text.indexOf('*/', i + 2);
       i = end < 0 ? text.length : end + 1;
-    } else if (c === ',' && /^\s*[}\]]/.test(text.slice(i + 1))) {
+    } else if (c === ',' && /^(\s|\/\/.*|\/\*[\s\S]*?\*\/)*[}\]]/.test(text.slice(i + 1))) {
       // Trailing comma: drop it.
     } else {
       out += c;
     }
   }
-  return JSON.parse(out);
+  return JSON.parse(out.replace(/^\ufeff/, ''));
 }
 
 module.exports = { ui, session, offerToHideRunButton, configuredCompiler, cxxDriver, parseJsonc };
