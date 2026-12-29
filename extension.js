@@ -375,7 +375,13 @@ function samePath(a, b) {
 }
 
 function uniquePaths(paths) {
-  return [...new Map(paths.map((p) => [fileKey(p), p]).reverse()).values()].reverse();
+  const seen = new Set();
+  return paths.filter((p) => {
+    const key = fileKey(p);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 // Saves unsaved edits in these files, so the build doesn't compile stale

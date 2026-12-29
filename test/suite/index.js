@@ -575,6 +575,16 @@ Object.assign(tests, {
     });
   },
 
+  async 'accepts the open file anywhere in extraSources'() {
+    write(path.join('listed', 'util.cpp'), 'int util() { return 28; }\n');
+    await open(write(path.join('listed', 'main.cpp'), 'int util();\nint main() { return util(); }\n'));
+    for (const list of [['util.cpp', 'main.cpp'], ['main.cpp', 'util.cpp']]) {
+      await withSetting('extraSources', list, async () => {
+        assert.deepStrictEqual(await runButton(), { built: true, exitCode: 28 }, list.join());
+      });
+    }
+  },
+
   async 'saves unsaved headers when followIncludes is off'() {
     const header = await open(write(path.join('dirty2', 'value.h'), 'inline int value() { return 1; }\n'));
     await replaceFirstLine(header, 'inline int value() { return 15; }');
