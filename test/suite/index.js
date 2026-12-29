@@ -823,6 +823,31 @@ Object.assign(tests, {
     assert.deepStrictEqual(parseJsonc('\ufeff{ "a": [1, // one\n /* two */ ], // end\n}'), { a: [1] });
   },
 
+  async 'reads the compiler from a folder with a $ in its name'() {
+    if (!global.standInEditor) throw new Skip('the real editor can\'t switch folders during a test');
+    const { workspace } = vscode;
+    const saved = workspace.workspaceFolders;
+    // $& and $' mean something in the replacement of String.replace.
+    const folder = path.join(dir, "cash $& $' $$");
+    const name = { linux: 'Linux', darwin: 'Mac', win32: 'Win32' }[process.platform];
+    const properties = (compilerPath) => write(path.join(path.basename(folder), '.vscode', 'c_cpp_properties.json'),
+      JSON.stringify({ configurations: [{ name, compilerPath }] }));
+    workspace.workspaceFolders = [{ uri: vscode.Uri.file(folder), name: 'cash', index: 0 }];
+    const config = workspace.getConfiguration('C_Cpp');
+    try {
+      const uri = vscode.Uri.file(path.join(folder, 'main.cpp'));
+      const { configuredCompiler } = extension().cpptools;
+      properties('${workspaceFolder}/bin/gcc');
+      assert.strictEqual(configuredCompiler(uri), path.join(folder, 'bin', 'g++'));
+      await config.update('default.compilerPath', path.join(folder, 'gcc'), vscode.ConfigurationTarget.Global);
+      properties('${default}');
+      assert.strictEqual(configuredCompiler(uri), path.join(folder, 'g++'));
+    } finally {
+      workspace.workspaceFolders = saved;
+      await config.update('default.compilerPath', undefined, vscode.ConfigurationTarget.Global);
+    }
+  },
+
   async 'reads a file full of comments quickly'() {
     // The size is far beyond a real file, so that any search that starts over
     // at each comma or bracket takes minutes instead of a fraction of a second.
