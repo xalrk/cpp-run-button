@@ -23,13 +23,16 @@ function activate(context) {
 function deactivate() {}
 
 // Counts clicks, so an older click that is still building can tell that a
-// newer one has taken over and must not start its program.
+// newer one has taken over and must not start its program. A click takes over
+// only once it has something to build: one that ends in an error message
+// leaves an earlier click's build alone.
+let clicks = 0;
 let latestClick = 0;
 
 // Compiles the file with the configured compiler, then runs the executable
 // next to it. The result is returned so tests can check what happened.
 async function buildAndRun(uri) {
-  const click = ++latestClick;
+  const click = ++clicks;
   const document = await findDocument(uri);
   if (!document) {
     vscode.window.showErrorMessage('Open a C++ file to build and run it.');
@@ -70,7 +73,14 @@ async function buildAndRun(uri) {
 
   // A program still waiting for input would keep its terminal busy, and on
   // Windows it would lock the .exe we are about to overwrite.
+  if (click < latestClick) {
+    return { built: false };
+  }
+  latestClick = click;
   await stopRunningTasks();
+  if (click !== latestClick) {
+    return { built: false };
+  }
 
   // With no folder open the editor refuses to start a task terminal anywhere
   // but the home folder (https://github.com/microsoft/vscode/issues/293399),
@@ -250,7 +260,14 @@ function findExecutable(command) {
   return undefined;
 }
 
-let nextTaskId = 1;
+// Starts at the time so that it can't repeat the ids of tasks that were left
+// running when the extension was restarted.
+let nextTaskId = Date.now();
+
+// The ids of the tasks started below that haven't ended. The editor lists a
+// task in tasks.taskExecutions only a moment after it was asked to start it,
+// and a click in that moment has to know about the task too.
+const unfinished = new Set();
 
 // Runs one task and resolves when it ends. Tasks are matched by an id in
 // their definition rather than by TaskExecution, since the end events can
@@ -270,6 +287,7 @@ function runTask(definition, scope, execution, { clear, focus, echo }) {
   const isOurs = (e) =>
     e.execution.task.definition.type === TASK_TYPE && e.execution.task.definition.id === id;
 
+  unfinished.add(id);
   return new Promise((resolve, reject) => {
     let started = false;
     let exitCode;
@@ -292,7 +310,7 @@ function runTask(definition, scope, execution, { clear, focus, echo }) {
       subscriptions.forEach((s) => s.dispose());
       reject(err);
     });
-  });
+  }).finally(() => unfinished.delete(id));
 }
 
 // Stops our tasks that are still running and resolves once they have ended.
@@ -303,11 +321,11 @@ function runTask(definition, scope, execution, { clear, focus, echo }) {
 // rather than polling tasks.taskExecutions, which still lists a task while
 // its end event is being delivered.
 function stopRunningTasks() {
-  const running = vscode.tasks.taskExecutions.filter((e) => e.task.definition.type === TASK_TYPE);
-  if (running.length === 0) return Promise.resolve();
+  const listed = () => vscode.tasks.taskExecutions.filter((e) => e.task.definition.type === TASK_TYPE);
+  const running = new Set([...unfinished, ...listed().map((e) => e.task.definition.id)]);
+  if (running.size === 0) return Promise.resolve();
 
   return new Promise((resolve) => {
-    const ended = new Set();
     const done = () => {
       subscription.dispose();
       clearInterval(retry);
@@ -316,12 +334,12 @@ function stopRunningTasks() {
     };
     const subscription = vscode.tasks.onDidEndTask((e) => {
       if (e.execution.task.definition.type !== TASK_TYPE) return;
-      ended.add(e.execution.task.definition.id);
-      if (running.every((r) => ended.has(r.task.definition.id))) done();
+      running.delete(e.execution.task.definition.id);
+      if (running.size === 0) done();
     });
-    const terminate = () => running
-      .filter((r) => !ended.has(r.task.definition.id))
-      .forEach((r) => r.terminate());
+    const terminate = () => listed()
+      .filter((e) => running.has(e.task.definition.id))
+      .forEach((e) => e.terminate());
     const retry = setInterval(terminate, 250);
     // Never leave the button stuck if an end event goes missing.
     const giveUp = setTimeout(done, 5000);
