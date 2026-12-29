@@ -176,5 +176,12 @@ const entries = [
 ];
 
 const out = path.resolve(process.argv[2] || path.join(root, `${pkg.name}-${pkg.version}.vsix`));
-fs.writeFileSync(out, zip(entries));
+const vsix = zip(entries);
+// The same sources always give the same bytes, so a different file here is
+// another build, perhaps one that was released.
+if (fs.existsSync(out) && !fs.readFileSync(out).equals(vsix)) {
+  console.error(`${out} already exists with other contents. Raise the version in package.json, or move that file away.`);
+  process.exit(1);
+}
+fs.writeFileSync(out, vsix);
 console.log(`${path.relative(process.cwd(), out) || out}: ${entries.map((e) => e.name).join(', ')}`);

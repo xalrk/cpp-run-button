@@ -166,6 +166,8 @@ The extension has no npm dependencies, and neither does packaging it:
 node scripts/package.js          # writes cpp-run-button-<version>.vsix
 ```
 
+It never replaces a `.vsix` that has other contents, so raise the version in `package.json` first.
+
 The tests run inside a real editor, once with a folder open and once with loose files. They need `g++` and a
 desktop session, and `VSCODE_BIN` must point at the editor's main executable (not the `bin/code` or
 `bin/codium` launcher script, which exits without waiting for the tests):
