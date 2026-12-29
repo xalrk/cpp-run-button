@@ -840,8 +840,9 @@ Object.assign(tests, {
       properties('${workspaceFolder}/bin/gcc');
       assert.strictEqual(configuredCompiler(uri), path.join(folder, 'bin', 'g++'));
       await config.update('default.compilerPath', path.join(folder, 'gcc'), vscode.ConfigurationTarget.Global);
-      properties('${default}');
-      assert.strictEqual(configuredCompiler(uri), path.join(folder, 'g++'));
+      // The suffix tells it from the default itself, which is tried next.
+      properties('${default}-13');
+      assert.strictEqual(configuredCompiler(uri), path.join(folder, 'g++-13'));
     } finally {
       workspace.workspaceFolders = saved;
       await config.update('default.compilerPath', undefined, vscode.ConfigurationTarget.Global);
