@@ -174,6 +174,13 @@ desktop session, and `VSCODE_BIN` must point at the editor's main executable (no
 VSCODE_BIN=/path/to/VSCodium-linux-x64/codium node test/runTest.js
 ```
 
+Without an editor at hand, run the same tests in plain Node. They compile and run real programs, but a small
+stand-in plays the editor's part, so run them in a real editor too before a release:
+
+```sh
+node test/headless.js
+```
+
 To also run them next to Microsoft's C/C++ extension, which only works in Microsoft's VS Code, install it into
 a separate extensions folder and point the tests at both:
 

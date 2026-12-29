@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+- A program that crashes now says so on Linux and macOS: the terminal shows `Segmentation fault` (or whatever ended
+  the program), as a shell would. Until now it just stopped, with exit code 0.
+- The button never overwrites your own files. On Linux and macOS, `grades.cpp` next to a file or folder called
+  `grades` now builds `grades.out`; before, the compiler replaced the file, or failed on the folder.
+- Clicking ▶ in a header explains that a header can't run by itself. It used to leave a precompiled header where the
+  program belongs.
+- Libraries in `cppRunButton.compilerArgs`, such as `-lncurses`, now go after the source files, where the linker
+  needs them. The arguments before the first library stay in front.
+- Finding the other source files of a program:
+  - An `#include` inside a comment no longer counts.
+  - A file reached by two paths, or written with different capitals on Windows and macOS, is compiled only once.
+  - The includes of files in `cppRunButton.extraSources` are followed too.
+  - Unsaved headers are saved even with `cppRunButton.followIncludes` turned off.
+- Several quick clicks can no longer start two builds at once, and a click that ends in an error message no longer
+  cancels a build that is underway.
+- If the compiler finishes but leaves no program (because of an option like `-c`, or an antivirus), you get a message
+  instead of a button that hangs.
+- Windows: a compiler that isn't on your `PATH` now finds its own DLLs, and so do the programs it builds. Clicking
+  again while a program runs waits until Windows has released its `.exe`.
+- With several folders open, each folder can have its own `cppRunButton` settings.
+- `cppRunButton.compiler` works with the quotes that "Copy as path" adds, and `c_cpp_properties.json` is read even
+  with a comment after a trailing comma.
+
 ## 0.4.0
 
 - Programs split over several files now build: for each `#include "x.h"`, the matching `x.cpp` (or `.cc`, `.cxx`)
