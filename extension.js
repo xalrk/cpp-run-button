@@ -192,10 +192,11 @@ function programPath(file) {
   return exe;
 }
 
-// The first bytes of compiled programs (ELF, Mach-O in its variants, and
-// Windows .exe files), and of the precompiled headers that version 0.4.0 and
-// older left behind when the button was clicked in a header.
-const PROGRAM_MAGIC = /^(7f454c46|feedfac[ef]|c[ef]faedfe|cafebabe|4d5a|67706368)/;
+// The first bytes of compiled programs (ELF, and Mach-O in its variants), and of
+// the precompiled headers that version 0.4.0 and older left behind when the
+// button was clicked in a header. Windows programs aren't among them: they end
+// in .exe, and all that marks them is "MZ", which a text can start with too.
+const PROGRAM_MAGIC = /^(7f454c46|feedfac[ef]|c[ef]faedfe|cafebabe|67706368)/;
 
 function isFreeForProgram(p) {
   let fd;
@@ -205,7 +206,7 @@ function isFreeForProgram(p) {
     fd = fs.openSync(p, 'r');
     const start = Buffer.alloc(4);
     const length = fs.readSync(fd, start, 0, 4, 0);
-    return length === 0 || PROGRAM_MAGIC.test(start.toString('hex', 0, length));
+    return PROGRAM_MAGIC.test(start.toString('hex', 0, length));
   } catch (err) {
     return err.code === 'ENOENT';
   } finally {

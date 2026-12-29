@@ -474,6 +474,16 @@ Object.assign(tests, {
     assert.deepStrictEqual(await runButton(), { built: true, exitCode: 97 });
   },
 
+  async 'leaves an empty file and a text starting with MZ alone'() {
+    if (process.platform === 'win32') throw new Skip('programs end in .exe on Windows');
+    for (const [name, text] of [['empty', ''], ['initials', 'MZ 97\n']]) {
+      const data = write(path.join('kept', name), text);
+      await open(write(path.join('kept', `${name}.cpp`), 'int main() { return 29; }\n'));
+      assert.deepStrictEqual(await runButton(), { built: true, exitCode: 29 }, name);
+      assert.strictEqual(fs.readFileSync(data, 'utf8'), text, name);
+    }
+  },
+
   async 'does not wait on or replace a named pipe'() {
     if (process.platform === 'win32') throw new Skip('Windows has no pipes in folders');
     const pipe = path.join(dir, 'fifo');
