@@ -204,6 +204,7 @@ function createEditor({ folders, properties = {} }) {
       await turn();
       const { process: program, args, options } = task.execution;
       if (task.presentationOptions.clear) terminal.output = '';
+      if (task.presentationOptions.echo) terminal.output += `Executing task: ${[program, ...args].join(' ')}\n`;
       events.onDidStartTask.fire({ execution });
       const started = spawn(program, args, {
         cwd: options.cwd,

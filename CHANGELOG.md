@@ -5,7 +5,7 @@
 - A program that crashes now says so on Linux and macOS: the terminal shows `Segmentation fault` (or whatever ended
   the program), as a shell would. Until now it just stopped, with exit code 0.
 - The button never overwrites your own files. On Linux and macOS, `grades.cpp` next to a file or folder called
-  `grades` now builds `grades.out`; before, the compiler replaced the file, or failed on the folder.
+  `grades` now builds `grades.run`; before, the compiler replaced the file, or failed on the folder.
 - Clicking ▶ in a header explains that a header can't run by itself. It used to leave a precompiled header where the
   program belongs.
 - Libraries in `cppRunButton.compilerArgs`, such as `-lncurses`, now go after the source files, where the linker
@@ -21,6 +21,8 @@
   instead of a button that hangs.
 - Windows: a compiler that isn't on your `PATH` now finds its own DLLs, and so do the programs it builds. Clicking
   again while a program runs waits until Windows has released its `.exe`.
+- Relative paths in `cppRunButton.compilerArgs`, such as `-Iinclude`, start from the file's folder even when no folder
+  is open. They used to start from your home folder.
 - With several folders open, each folder can have its own `cppRunButton` settings.
 - `cppRunButton.compiler` works with the quotes that "Copy as path" adds, and `c_cpp_properties.json` is read even
   with a comment after a trailing comma.

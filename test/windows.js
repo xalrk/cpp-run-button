@@ -111,6 +111,17 @@ const tests = {
     assert.strictEqual(run.options.cwd, HOME);
   },
 
+  async 'starts both steps through run-in-dir.js when no folder is open'() {
+    const file = `${HOME}\\hello.cpp`;
+    const { tasks } = await click(file, { files: { [file]: '' }, settings: { compilerArgs: ['-Iinclude', '-lm'] } });
+    const [build, run] = tasks;
+    assert.strictEqual(build.program, process.execPath);
+    const [, echo, dir, compiler, ...args] = build.args;
+    assert.deepStrictEqual([echo, dir, compiler.toLowerCase()], ['--echo', HOME, `${MINGW}\\g++.exe`.toLowerCase()]);
+    assert.deepStrictEqual(args, ['-Iinclude', file, '-lm', '-o', `${HOME}\\hello.exe`]);
+    assert.deepStrictEqual(run.args.slice(1), [HOME, `${HOME}\\hello.exe`]);
+  },
+
   async 'compiles a source once when names differ only in capitals'() {
     const file = `${HOME}\\main.cpp`;
     const { tasks } = await click(file, {

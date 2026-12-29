@@ -441,6 +441,7 @@ Object.assign(tests, {
   },
 
   async 'refuses a path in which the editor would replace something'() {
+    if (process.platform === 'win32') throw new Skip('a file name can\'t contain a colon on Windows');
     await open(write('${env:HOME}.cpp', 'int main() { return 0; }\n'));
     let result;
     const shown = await notificationsDuring(async () => {
@@ -486,6 +487,15 @@ Object.assign(tests, {
     fs.mkdirSync(path.join(dir, 'samename', 'game'), { recursive: true });
     await open(write(path.join('samename', 'game.cpp'), 'int main() { return 21; }\n'));
     assert.deepStrictEqual(await runButton(), { built: true, exitCode: 21 });
+  },
+
+  async 'leaves the .in and .out files of a contest program alone'() {
+    fs.mkdirSync(path.join(dir, 'contest', 'ride'), { recursive: true });
+    write(path.join('contest', 'ride.in'), '26\n');
+    await open(write(path.join('contest', 'ride.cpp'),
+      '#include <fstream>\nint main() { int n = 0; std::ifstream("ride.in") >> n; std::ofstream out("ride.out"); out << n << "\\n"; return out ? n : 1; }\n'));
+    for (let click = 0; click < 2; click++) assert.deepStrictEqual(await runButton(), { built: true, exitCode: 26 });
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'contest', 'ride.out'), 'utf8'), '26\n');
   },
 
   async 'says so when the build leaves no program to run'() {
@@ -684,6 +694,15 @@ Object.assign(tests, {
     await withSetting('compiler', `"${findOnPath('g++')}" `, async () => {
       await open(write('quoted.cpp', 'int main() { return 22; }\n'));
       assert.deepStrictEqual(await runButton(), { built: true, exitCode: 22 });
+    });
+  },
+
+  async 'takes relative paths in compilerArgs from the file\'s folder'() {
+    write(path.join('relative', 'my include', 'answer.h'), '#define ANSWER 27\n');
+    await open(write(path.join('relative', 'main.cpp'), '#include <answer.h>\nint main() { return ANSWER; }\n'));
+    await withSetting('compilerArgs', ['-Imy include'], async () => {
+      assert.deepStrictEqual(await runButton(), { built: true, exitCode: 27 });
+      if (global.standInEditor) assert.match(global.standInEditor.terminal.output, /g\+\+ .*main\.cpp/);
     });
   },
 

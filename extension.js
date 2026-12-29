@@ -91,7 +91,8 @@ async function buildAndRun(uri) {
     ui.error(`Can't build ${unusable}: rename it so that its path doesn't contain "\${".`);
     return { built: false };
   }
-  const { options, libraries } = splitCompilerArgs(asList(config.get('compilerArgs', [])));
+  const compilerArgs = asList(config.get('compilerArgs', []));
+  const { options, libraries } = splitCompilerArgs(compilerArgs);
   const args = [...options, file, ...sources, ...libraries, '-o', exe];
   const scope = vscode.workspace.getWorkspaceFolder(document.uri) || vscode.TaskScope.Workspace;
 
@@ -110,18 +111,30 @@ async function buildAndRun(uri) {
   // With no folder open the editor refuses to start a task terminal anywhere
   // but the home folder (https://github.com/microsoft/vscode/issues/293399),
   // and leaving cwd out makes it look for a workspace folder that isn't there.
-  // So both steps start in the home folder: the compiler gets absolute paths
-  // and doesn't care, and the program is started through run-in-dir.js,
-  // which moves into the file's folder first.
+  // So both steps start in the home folder, and the program is started through
+  // run-in-dir.js, which moves into the file's folder first. The compiler gets
+  // absolute paths and doesn't care, unless the user's own arguments have
+  // relative ones in them (-Iinclude): then it is started that way too.
   const noFolderOpen = !vscode.workspace.workspaceFolders || vscode.workspace.workspaceFolders.length === 0;
   const env = compilerEnv(compiler);
   const cwdOptions = { cwd: noFolderOpen ? os.homedir() : dir, env };
+  const inDir = (...params) =>
+    new vscode.ProcessExecution(process.execPath, [path.join(__dirname, 'run-in-dir.js'), ...params], {
+      ...cwdOptions,
+      env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
+    });
+  // Windows starts .cmd and .bat files only through a shell, which the script
+  // doesn't use.
+  const compilerFile = findExecutable(compiler);
+  const compileInDir = noFolderOpen && compilerArgs.length > 0 && !/\.(cmd|bat)$/i.test(compilerFile);
 
   const build = await runTask(
     { type: TASK_TYPE, step: 'build', file },
     scope,
-    new vscode.ProcessExecution(compiler, args, cwdOptions),
-    { clear: config.get('clearTerminal', true), focus: false, echo: true }
+    compileInDir
+      ? inDir('--echo', dir, compilerFile, ...args)
+      : new vscode.ProcessExecution(compiler, args, cwdOptions),
+    { clear: config.get('clearTerminal', true), focus: false, echo: !compileInDir }
   );
   if (!build.started) {
     ui.error(`Couldn't start the compiler "${compiler}".`);
@@ -147,10 +160,7 @@ async function buildAndRun(uri) {
   // terminal reports a program killed by a signal (a segmentation fault, say)
   // as having ended with exit code 0, and there is no shell to say otherwise.
   const execution = noFolderOpen || process.platform !== 'win32'
-    ? new vscode.ProcessExecution(process.execPath, [path.join(__dirname, 'run-in-dir.js'), dir, exe], {
-      ...cwdOptions,
-      env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
-    })
+    ? inDir(dir, exe)
     : new vscode.ProcessExecution(exe, [], cwdOptions);
   // The build step already echoed what is going on, and the command line would
   // mostly show the editor's own executable. It shares the build's terminal, so
@@ -168,11 +178,11 @@ async function buildAndRun(uri) {
 // On Linux and macOS that name has no extension, so it can already belong to a
 // folder or to a file of the user's (grades.cpp reading a file called grades),
 // and the compiler would overwrite the file. The program is then called
-// grades.out. Shows an error and returns undefined if that is taken too.
+// grades.run. Shows an error and returns undefined if that is taken too.
 function programPath(file) {
   const base = path.join(path.dirname(file), path.parse(file).name);
   if (process.platform === 'win32') return `${base}.exe`;
-  const candidates = [base, `${base}.out`];
+  const candidates = [base, `${base}.run`];
   const exe = candidates.find(isFreeForProgram);
   if (!exe) {
     ui.error(
@@ -325,8 +335,8 @@ function findIncludedSources(files, followSources) {
 // too, since they can contain what looks like the start of a comment.
 function withoutComments(text) {
   const token =
-    /R"([^()\\\s]{0,16})\([\s\S]*?\)\1"|"(?:\\[\s\S]|[^"\\\n])*"|(?<![0-9a-fA-F])'(?:\\.|[^'\\\n])*'|\/\/.*|\/\*[\s\S]*?(?:\*\/|$)/g;
-  return text.replace(token, (t) => (/^(\/|R)/.test(t) ? ' ' : t));
+    /(?<!\w)(?:u8|[uUL])?R"([^()\\\s]{0,16})\([\s\S]*?(?:\)\1"|$)|"(?:\\[\s\S]|[^"\\\n])*"?|(?<![0-9a-fA-F])'(?:\\.|[^'\\\n]){1,12}'|\/\/.*|\/\*[\s\S]*?(?:\*\/|$)/g;
+  return text.replace(token, (t) => (/^["']/.test(t) ? t : ' '));
 }
 
 // A file's text as the editor has it, so includes added but not yet saved

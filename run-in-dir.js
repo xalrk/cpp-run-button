@@ -12,15 +12,20 @@
 // that case extension.js starts this script there instead, on the editor's
 // own copy of Node, and the script switches to the source file's folder.
 //
-// Usage: run-in-dir.js <directory> <program>
+// Usage: run-in-dir.js [--echo] <directory> <program> [arguments]
+// --echo prints the command first, as the editor does for its own tasks.
 
 const { spawn } = require('child_process');
 const os = require('os');
 
-const [dir, program] = process.argv.slice(2);
+const params = process.argv.slice(2);
+const echo = params[0] === '--echo';
+if (echo) params.shift();
+const [dir, program, ...args] = params;
+if (echo) console.log(`> ${[program, ...args].join(' ')}\n`);
 const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE; // meant for this script, not for the program
-const child = spawn(program, [], { cwd: dir, env, stdio: 'inherit' });
+const child = spawn(program, args, { cwd: dir, env, stdio: 'inherit' });
 
 // The terminal sends Ctrl+C and Ctrl+\ to the program as well, so this script
 // only has to survive them and wait for what the program does.
